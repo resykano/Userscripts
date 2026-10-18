@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           JAVLibrary Improvements
 // @description    Improvements: copy GDrive/Rapidgator links to clipboard for download managers (button or hotkey < or \), inline video thumbnails, multiple search groups (Streams, Torrents, Thumbnails, GDrive, Rapidgator) with background prefetch, cast image & face search, save favorite actresses, cover download with actress names, full-size promo images, Cloudflare auto-reload, bypass external link redirects, Blu-ray filter, color themes, layout improvements. Configurable via icon or browser extension menu.
-// @version        20260914
+// @version        20261018
 // @author         resykano
 // @icon           https://www.javlibrary.com/favicon.ico
 // @match          *://*.javlibrary.com/*
@@ -43,11 +43,13 @@
 // @connect        mm-cg.com
 // @connect        javmenu.com
 // @connect        supjav.com
+// @connect        creamage.com
 // @connect        www.akiba-online.com
 // @connect        *
 // @grant          GM_registerMenuCommand
 // @grant          GM_xmlhttpRequest
 // @grant          GM_setClipboard
+// @grant          GM_addValueChangeListener
 // @grant          GM_getValue
 // @grant          GM_setValue
 // @grant          GM_deleteValue
@@ -101,6 +103,59 @@ const hostname = window.location.hostname;
 const isJavLibrary = hostname.endsWith("javlibrary.com") || hostname === "x75p.com" || hostname.endsWith("y78k.com");
 const originalDocumentTitle = document.title;
 let avid = null;
+
+// Automatic clipboard writes (JDownloader links, local search) restore the previous clipboard content
+// once no further automatic write happened for AUTO_CLIPBOARD_QUIET_MS. Only the click on the copy icon keeps its text.
+// The tab that is focused when the workflow starts takes the snapshot (background tabs may not read the
+// clipboard) and restores it; other tabs signal their writes via the "autoClipboardTs" value.
+const AUTO_CLIPBOARD_QUIET_MS = 2500;
+// The backup is kept for this long after the last automatic write, so slow tabs writing after a restore
+// get restored over again, and a focused background tab does not snapshot links of a running workflow.
+const AUTO_CLIPBOARD_SESSION_MS = 60000;
+let clipboardBackup = null;
+let clipboardRestoreTimer = null;
+let clipboardLastWrite = 0;
+
+// force = explicit start by the user (key/button): always take a fresh snapshot, except for the
+// chained start calls within a few seconds. Without force, a running workflow (recent write) is respected.
+let clipboardSnapshotAt = 0;
+
+async function snapshotClipboard(force = false) {
+    if (!document.hasFocus()) return;
+    if (force) {
+        if (Date.now() - clipboardSnapshotAt < 5000) return;
+    } else {
+        // workflow running: clipboard holds links
+        const lastWrite = Math.max(clipboardLastWrite, GM_getValue("autoClipboardTs", 0));
+        if (Date.now() - lastWrite < AUTO_CLIPBOARD_SESSION_MS) return;
+    }
+    clipboardSnapshotAt = Date.now();
+    try {
+        clipboardBackup = await navigator.clipboard.readText();
+    } catch (err) {
+        clipboardBackup = null; // not readable (permission/non-text) -> leave clipboard as is
+    }
+}
+
+function armClipboardRestore() {
+    if (clipboardBackup === null) return;
+    clipboardLastWrite = Date.now();
+    clearTimeout(clipboardRestoreTimer);
+    clipboardRestoreTimer = setTimeout(() => {
+        GM_setClipboard(clipboardBackup);
+        log("[clipboard] previous content restored");
+    }, AUTO_CLIPBOARD_QUIET_MS);
+}
+
+GM_addValueChangeListener("autoClipboardTs", armClipboardRestore);
+
+async function autoCopy(text, force = false) {
+    await snapshotClipboard(force);
+    await GM_setClipboard(text);
+    GM_setValue("autoClipboardTs", Date.now());
+    armClipboardRestore();
+}
+
 const configurationOptions = {
     improvements: {
         label: "Layout and functional improvements",
@@ -532,13 +587,13 @@ function coordinateTabs(content) {
 
     const myTabKey = "rgLinks_" + now + "_" + Math.random();
     localStorage.setItem(myTabKey, content);
-    setTimeout(() => {
+    setTimeout(async () => {
         const keys = Object.keys(localStorage)
             .filter((k) => k.startsWith("rgLinks_"))
             .sort();
         if (keys[0] === myTabKey) {
             const links = keys.map((k) => localStorage.getItem(k)).join("");
-            GM_setClipboard(links);
+            await autoCopy(links);
             log("[rg] coordinateTabs: copied to clipboard", links);
             keys.forEach((k) => localStorage.removeItem(k));
         }
@@ -1223,7 +1278,7 @@ function externalSearch() {
                     const urlMatch = content.match(/URL=(.+)/i);
 
                     if (urlMatch) {
-                        GM_setClipboard(urlMatch[1]);
+                        autoCopy(urlMatch[1]);
                         if (!DEBUG_KEEP_TABS_OPEN) setTimeout(() => window.close(), 200);
                     }
                 }
@@ -1281,7 +1336,7 @@ function externalSearch() {
         if (hostname === "javgg.me") {
             const postContentElement = document.querySelector("article.status-publish.hentry > div > p");
             if (postContentElement && postContentElement.textContent.includes("drive.google.com/file/")) {
-                GM_setClipboard(postContentElement.textContent)
+                autoCopy(postContentElement.textContent)
                     .then(() => window.close())
                     .catch((err) => console.error("Error copying content:", err));
             }
@@ -1839,7 +1894,7 @@ async function addImprovements() {
                     // put once to clipboard
                     // devLog(`${source}: ${avid}`);
 
-                    copyTitleToClipboard()
+                    autoCopy(avid, true)
                         .then(() => {
                             avidCopiedToClipboard = true;
                             setTimeout(runLocalSearch, 50);
@@ -1873,7 +1928,7 @@ async function addImprovements() {
             newButton.addEventListener(
                 "click",
                 function () {
-                    copyTitleToClipboard().then(() => {
+                    autoCopy(avid, true).then(() => {
                         runLocalSearch();
                     });
                 },
@@ -2123,6 +2178,9 @@ async function addImprovements() {
     }
 
     async function collectRapidgatorLinksHybrid() {
+        // snapshot while this tab is focused, before background tabs write to the clipboard
+        await snapshotClipboard(true);
+
         const groupLinks = [...document.querySelectorAll(".search-group.Rapidgator-Group .search-group-links a")];
         const bgLinks = groupLinks.filter((a) => a.dataset.bgFetch === "true");
         const tabLinks = groupLinks.filter((a) => a.dataset.bgFetch !== "true");
@@ -2149,7 +2207,7 @@ async function addImprovements() {
         );
         if (collectedLinks.length > 0) {
             log("[rg] Copying to clipboard:", collectedLinks);
-            GM_setClipboard(collectedLinks.join("\n"));
+            await autoCopy(collectedLinks.join("\n"));
         }
 
         setExternalSearchMode();
@@ -2415,6 +2473,9 @@ async function addImprovements() {
 
     // Execute when button pressed with collecting comments for importing into Jdownloader
     async function collectingLinksFromCommentsAndRgGroup() {
+        // snapshot while this tab is focused, before background tabs write to the clipboard
+        await snapshotClipboard(true);
+
         // press Open Rapidgator Group button
         document.querySelector("#video_search .search-group-actions.Rapidgator-Group button")?.click();
 
@@ -2423,7 +2484,7 @@ async function addImprovements() {
             const result = await collectCommentLinksByFetch(allCommentsLink.href);
             if (result !== null) {
                 log("[collect] fetch:", result.split("\n").filter(Boolean).length, "link(s) copied");
-                GM_setClipboard(result);
+                autoCopy(result);
             } else {
                 // Cloudflare blocked fetch — fall back to navigation-based collection
                 await GM_setValue("executingCollectingComments", true);
@@ -2433,7 +2494,7 @@ async function addImprovements() {
             // already on comments page
             const result = await collectCommentLinksByFetch(window.location.href);
             if (result !== null) {
-                GM_setClipboard(result);
+                autoCopy(result);
             } else {
                 await GM_setValue("executingCollectingComments", true);
                 location.reload();
@@ -2477,7 +2538,7 @@ async function addImprovements() {
     // for collecting download links in apps like JDownloader
     function copyLinksFromCommentsToClipboard() {
         const content = extractCommentLinks(document, true);
-        if (content) GM_setClipboard(content);
+        if (content) autoCopy(content);
     }
 
     async function fetchPageHtml(url) {

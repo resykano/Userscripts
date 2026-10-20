@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           JAVLibrary Improvements
 // @description    Improvements: copy GDrive/Rapidgator links to clipboard for download managers (button or hotkey < or \), inline video thumbnails, multiple search groups (Streams, Torrents, Thumbnails, GDrive, Rapidgator) with background prefetch, cast image & face search, save favorite actresses, cover download with actress names, full-size promo images, Cloudflare auto-reload, bypass external link redirects, Blu-ray filter, color themes, layout improvements. Configurable via icon or browser extension menu.
-// @version        20261018
+// @version        20261020
 // @author         resykano
 // @icon           https://www.javlibrary.com/favicon.ico
 // @match          *://*.javlibrary.com/*
@@ -19,6 +19,7 @@
 // @match          *://bt1207so.top/?find*
 // @match          *://rapidgator.net/*
 // @connect        dmm.co.jp
+// @connect        dmm.com
 // @connect        blogjav.net
 // @connect        javstore.net
 // @connect        3xplanet.com
@@ -31,7 +32,6 @@
 // @connect        javakiba.org
 // @connect        video-jav.net
 // @connect        javfree.me
-// @connect        cf.javfree.me
 // @connect        javgg.me
 // @connect        javx357.com
 // @connect        twojav.com
@@ -45,6 +45,11 @@
 // @connect        supjav.com
 // @connect        creamage.com
 // @connect        www.akiba-online.com
+// @connect        123av.com
+// @connect        ggjav.com
+// @connect        jav.guru
+// @connect        javclick.com
+// @connect        xasiat.com
 // @connect        *
 // @grant          GM_registerMenuCommand
 // @grant          GM_xmlhttpRequest

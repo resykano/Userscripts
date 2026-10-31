@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           JAVLibrary Improvements
 // @description    Improvements: copy GDrive/Rapidgator links to clipboard for download managers (button or hotkey < or \), inline video thumbnails, multiple search groups (Streams, Torrents, Thumbnails, GDrive, Rapidgator) with background prefetch, cast image & face search, save favorite actresses, cover download with actress names, full-size promo images, Cloudflare auto-reload, bypass external link redirects, Blu-ray filter, color themes, layout improvements. Configurable via icon or browser extension menu.
-// @version        20261020
+// @version        20261031
 // @author         resykano
 // @icon           https://www.javlibrary.com/favicon.ico
 // @match          *://*.javlibrary.com/*
@@ -530,7 +530,8 @@ function waitForElement(selector, index = 0, timeoutMs = 0) {
 function avidTextMatches(text, avid) {
     if (!text) return false;
     const flexibleAvid = avid.replace(/-/g, "-?");
-    return new RegExp(`(?<![a-zA-Z0-9])${flexibleAvid}(?!\\d)`, "i").test(text);
+    // optional leading "3": VR titles are written both with and without it (DVR-1234 / 3DVR-1234)
+    return new RegExp(`(?<![a-zA-Z0-9])3?${flexibleAvid}(?!\\d)`, "i").test(text);
 }
 
 function findVideoUrlsForAVID(doc, avid, baseUrl) {
@@ -558,7 +559,7 @@ function findVideoUrlsForAVID(doc, avid, baseUrl) {
         const urlPath = new URL(resolved).pathname.toLowerCase();
 
         // match by href (AVID in URL path, not just query string), title attribute, or anchor text content — but never search/listing pages
-        const isSearchPage = /\/[^/]*search[^/]*(\/|$)/.test(urlPath);
+        const isSearchPage = /\/[^/]*search[^/]*(\/|$)/.test(urlPath) || /^\/(tags?|category|author)\//.test(urlPath);
         const titleMatch = avidTextMatches(a.getAttribute("title"), avid);
         const textMatch = avidTextMatches(a.textContent, avid);
         const hrefMatch = avidTextMatches(urlPath, avid) && !isSearchPage;
@@ -3329,7 +3330,7 @@ function addVideoThumbnails() {
             }
             const doc = new DOMParser().parseFromString(result.responseText, "text/html");
             const flexibleAvid = avid.replace(/-/g, "-?");
-            const suffixRegexp = new RegExp(`(?<![a-zA-Z0-9])${flexibleAvid}_s\\.jpg`, "i");
+            const suffixRegexp = new RegExp(`(?<![a-zA-Z0-9])3?${flexibleAvid}_s\\.jpg`, "i");
             const imageLink = [...doc.querySelectorAll('a[href*="img.javstore.net"]')].find((a) =>
                 suffixRegexp.test(a.getAttribute("href") || ""),
             );
@@ -3813,13 +3814,7 @@ function addVideoThumbnails() {
 
         // check only the first 5 results
         for (let i = 0; i < linkElements.length && i < 5; i++) {
-            // replace hyphens with optional hyphens
-            const flexibleAvid = avid.replace(/-/g, "-?");
-            // Matches AVID only if not preceded by a letter/digit or followed by a digit, preventing false
-            // positives for shorter AVIDs like ABC-123 (e.g. matching inside "XABC-123" or "ABC-1234")
-            const regexp = new RegExp(`(?<![a-zA-Z0-9])${flexibleAvid}(?!\\d)`, "gi");
-
-            if (linkElements[i].innerHTML.search(regexp) > 0) {
+            if (avidTextMatches(linkElements[i].innerHTML, avid)) {
                 if (!link) link = linkElements[i];
                 // prioritize the full HD version
                 if (linkElements[i].innerHTML.search(/FHD/i) > 0) {

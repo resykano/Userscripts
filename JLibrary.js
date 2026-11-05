@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           JAVLibrary Improvements
-// @description    Improvements: copy GDrive/Rapidgator links to clipboard for download managers (button or hotkey < or \), inline video thumbnails, multiple search groups (Streams, Torrents, Thumbnails, GDrive, Rapidgator) with background prefetch, cast image & face search, save favorite actresses, cover download with actress names, full-size promo images, Cloudflare auto-reload, bypass external link redirects, Blu-ray filter, color themes, layout improvements. Configurable via icon or browser extension menu.
-// @version        20261031
+// @description    Improvements: copy GDrive/Rapidgator links to clipboard for download managers (button or hotkey < or \), inline video thumbnails, multiple search groups (Streams, Torrents, Thumbnails, GDrive, Rapidgator (used with Debrid services)) with background prefetch, cast image & face search, save favorite actresses, cover download with actress names, full-size promo images, Cloudflare auto-reload, bypass external link redirects, Blu-ray filter, color themes, layout improvements. Configurable via icon or browser extension menu.
+// @version        20261105
 // @author         resykano
 // @icon           https://www.javlibrary.com/favicon.ico
 // @match          *://*.javlibrary.com/*
@@ -4676,11 +4676,22 @@ function initializeBeforeRender() {
     }
 }
 
+function setStatusFavicon(emoji) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">${emoji}</text></svg>`;
+    document.querySelectorAll('link[rel~="icon"]').forEach((l) => l.remove());
+    const link = document.createElement("link");
+    link.rel = "icon";
+    link.href = "data:image/svg+xml," + encodeURIComponent(svg);
+    (document.head || document.documentElement).appendChild(link);
+}
+
 function main() {
     // do nothing if cloudflare check happens
     if (!document.title.includes("Just a moment...")) {
         // Cloudflare rate limit handling
         if (document.title.includes("Access denied")) {
+            // make the pending auto-reload visible in the tab
+            setStatusFavicon("⏳");
             setTimeout(() => {
                 location.reload();
             }, 10000);

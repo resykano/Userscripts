@@ -4685,6 +4685,59 @@ function setStatusFavicon(emoji) {
     (document.head || document.documentElement).appendChild(link);
 }
 
+// Reload after the delay, unless a Cloudflare challenge is active (a reload would destroy it).
+// Everything belonging to the challenge detection lives inside; the IIFE runs at load time so
+// the message listener is registered early and "interactiveBegin" is not missed.
+const reloadUnlessChallenge = (() => {
+    // --- State ---
+    // the challenge iframe reports "interactiveBegin" as soon as its checkbox is clickable
+    let interactive = false;
+    window.addEventListener("message", (e) => {
+        if (e.origin !== "https://challenges.cloudflare.com") return;
+        const d = e.data;
+        if (d && d.source === "cloudflare-challenge" && d.event === "interactiveBegin") {
+            interactive = true;
+        }
+    });
+
+    // --- Helpers ---
+    // loading spinner: a visible div with a random id like "_b652465a0a08bc221390ad2e"
+    // containing a div with exactly 4 empty divs (ids and classes are random, so match the structure)
+    function hasSpinner() {
+        return [...document.querySelectorAll('div[id^="_"]')].some(
+            (el) =>
+                /^_[0-9a-f]{24}$/.test(el.id) &&
+                el.style.display !== "none" &&
+                el.style.visibility !== "hidden" &&
+                [...el.children].some(
+                    (c) =>
+                        c.tagName === "DIV" &&
+                        c.children.length === 4 &&
+                        [...c.children].every((x) => x.tagName === "DIV" && !x.firstChild)
+                )
+        );
+    }
+
+    // true if a challenge needs a click or is still loading
+    function isChallengeActive() {
+        return interactive || !!document.querySelector('input[name="cf-turnstile-response"]') || hasSpinner();
+    }
+
+    // --- Main ---
+    function reloadUnlessChallenge(delay = 10000) {
+        setTimeout(() => {
+            if (isChallengeActive()) {
+                setStatusFavicon("👆");
+                reloadUnlessChallenge(delay);
+            } else {
+                location.reload();
+            }
+        }, delay);
+    }
+
+    return reloadUnlessChallenge;
+})();
+
 function main() {
     // do nothing if cloudflare check happens
     if (!document.title.includes("Just a moment...")) {
@@ -4692,9 +4745,7 @@ function main() {
         if (document.title.includes("Access denied")) {
             // make the pending auto-reload visible in the tab
             setStatusFavicon("⏳");
-            setTimeout(() => {
-                location.reload();
-            }, 10000);
+            reloadUnlessChallenge();
         } else {
             if (isJavLibrary) initializeBeforeRender();
 

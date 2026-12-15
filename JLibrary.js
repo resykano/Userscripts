@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           JAVLibrary Improvements
 // @description    Improvements: copy GDrive/Rapidgator links to clipboard for download managers (button or hotkey < or \), inline video thumbnails, multiple search groups (Streams, Torrents, Thumbnails, GDrive, Rapidgator (used with Debrid services)) with background prefetch, cast image & face search, save favorite actresses, cover download with actress names, full-size promo images, Cloudflare auto-reload, bypass external link redirects, Blu-ray filter, color themes, layout improvements. Configurable via icon or browser extension menu.
-// @version        20261128.1
+// @version        20261215
 // @author         resykano
 // @icon           https://www.javlibrary.com/favicon.ico
 // @match          *://*.javlibrary.com/*
@@ -2314,7 +2314,7 @@ async function addImprovements() {
         if (GM_getValue("searchGroupTorrent", configurationOptions.searchGroups.searchGroupTorrent.default)) {
             const { linksTd } = addGroupRow("Torrents:");
             addSearchLinkAndOpenAllButton("BT4G", `https://bt4gprx.com/search?q=${avid}&orderby=size`, "Torrent", linksTd);
-            addSearchLinkAndOpenAllButton("BTDig", `https://btdig.com/search?order=3&q=${avid}`, "Torrent", linksTd);
+            addSearchLinkAndOpenAllButton("BTDig", `https://btdig.com/search?order=0&q=${avid}`, "Torrent", linksTd);
             addSearchLinkAndOpenAllButton("Sukebei", `https://sukebei.nyaa.si/?f=0&c=0_0&s=size&o=desc&q=${avid}`, "Torrent", linksTd);
             addSearchLinkAndOpenAllButton("BT1207", `https://bt1207so.top/?find=${avid}`, "Torrent", linksTd);
         }
@@ -3066,7 +3066,15 @@ function addVideoThumbnails() {
                     sources.map(async (source) => {
                         let url;
                         try {
-                            url = await source.fetcher(avid);
+                            // safety net: a hanging source must not block the "no thumbnails found" notice;
+                            // a source makes up to 3 sequential requests (search, post page, image)
+                            const sourceTimeout = getDataFetchTimeout() * 3;
+                            url = await Promise.race([
+                                source.fetcher(avid),
+                                new Promise((_, reject) =>
+                                    setTimeout(() => reject(new Error(`timeout after ${sourceTimeout}ms`)), sourceTimeout),
+                                ),
+                            ]);
                         } catch (error) {
                             console.error(`Error fetching preview image URL from ${source.name}:`, error);
                             return;
@@ -3123,8 +3131,11 @@ function addVideoThumbnails() {
                     url: url,
                     headers: referer ? { Referer: referer } : undefined,
                     responseType: "blob",
+                    timeout: getDataFetchTimeout(),
                     onload: (response) => (response.status === 200 ? resolve(response.response) : reject()),
                     onerror: reject,
+                    ontimeout: reject,
+                    onabort: reject,
                 });
             });
             if (!blob || blob.size < 20 * 1024) return undefined;

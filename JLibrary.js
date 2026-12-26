@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           JAVLibrary Improvements
 // @description    Improvements: copy GDrive/Rapidgator links to clipboard for download managers (button or hotkey < or \), inline video thumbnails, multiple search groups (Streams, Torrents, Thumbnails, GDrive, Rapidgator (used with Debrid services)) with background prefetch, cast image & face search, save favorite actresses, cover download with actress names, full-size promo images, Cloudflare auto-reload, bypass external link redirects, Blu-ray filter, color themes, layout improvements. Configurable via icon or browser extension menu.
-// @version        20261215
+// @version        20261226
 // @author         resykano
 // @icon           https://www.javlibrary.com/favicon.ico
 // @match          *://*.javlibrary.com/*
@@ -34,7 +34,6 @@
 // @connect        javfree.me
 // @connect        javgg.me
 // @connect        javx357.com
-// @connect        twojav.com
 // @connect        sextb.net
 // @connect        jable.tv
 // @connect        bigojav.com
@@ -48,7 +47,6 @@
 // @connect        123av.com
 // @connect        ggjav.com
 // @connect        jav.guru
-// @connect        javclick.com
 // @connect        xasiat.com
 // @connect        *
 // @grant          GM_registerMenuCommand
@@ -97,7 +95,7 @@ const newsEntries = [
         ],
         feedback: {
             text: "Found a bug, have a suggestion, or know a link that should be included/removed? Let me know at:",
-            url: "https://greasyfork.org/en/scripts/502894-javlibrary-improvements/feedback",
+            url: "https://sleazyfork.org/en/scripts/502894-javlibrary-improvements/feedback",
         },
     },
 ];
@@ -232,10 +230,6 @@ const configurationOptions = {
             label: "Stream sources",
             default: true,
         },
-        searchGroupResearchPlatforms: {
-            label: "Alternative research platforms",
-            default: true,
-        },
         searchAlternativeSearches: {
             label: "Alternative searches",
             default: true,
@@ -267,7 +261,7 @@ const configurationOptions = {
         category: "improvements",
     },
     videoThumbnails: {
-        label: "Display video preview/thumbnail images",
+        label: "Display video preview/thumbnail images (search on Akiba-Online only works if you are logged in there)",
         default: true,
     },
     configIcon: {
@@ -275,15 +269,18 @@ const configurationOptions = {
         default: true,
     },
     externalSearchModeTimeout: {
-        label: "Allowed execution time of Collect Rapidgator Link & Thumbnails Search (Milliseconds)",
+        label: "Timeout of background tabs for Collect Rapidgator Link & Thumbnails Search (Milliseconds)",
         default: 10000,
         category: "improvements",
     },
     externalDataFetchTimeout: {
-        label: "Timeout when retrieving data from other websites, mainly for video thumbnails (Milliseconds)",
+        label: "Timeout of hidden background requests without tabs for retrieving data from other websites, mainly video thumbnails (Milliseconds)",
         default: 5000,
     },
 };
+
+// Stored values of settings which no longer exist. Add the key here when removing an option.
+["getHqImages", "modernLinkStyles", "searchGroupResearchPlatforms"].forEach((key) => GM_deleteValue(key));
 
 // Apply GM_xmlhttpRequest wrapper to fix redirect handling in background requests (thumbnail search, prefetch) without affecting page scripts. Requires Tampermonkey 5.3.2+ for redirect control support.
 (() => {
@@ -868,8 +865,9 @@ function addImprovementsCss() {
             border: 1px solid #c8d0f0;
             text-decoration: none;
             border-radius: 3px;
-            transition: all 0.15s ease;
+            /* no transition: it shows the unvisited hover color first and then jumps to the :visited one */
             padding: 1px 8px;
+            font-size: 13px;
         }
         .added-links a:hover,
         a.customButton:hover {
@@ -877,10 +875,12 @@ function addImprovementsCss() {
             color: white;
             border-color: var(--accent);
         }       
-        .added-links a:visited:hover {
+        .added-links a:visited:hover,
+        a.customButton:visited:hover {
             background: color-mix(in srgb, var(--accentHover) 10%, white);
         }
-        .added-links a:visited {
+        .added-links a:visited,
+        a.customButton:visited {
             color: #a0aec0;
             border-color: #dde3ee;
         }
@@ -966,12 +966,6 @@ function addImprovementsCss() {
                 }
                 #video_info table > tbody > tr > td.icon {
                     display: none;
-                }
-
-                /* cast search buttons container */
-                .find-cast {
-                    display: block;
-                    margin-top: 5px;
                 }
 
                 /* advertising photos */
@@ -1231,6 +1225,14 @@ function externalSearch() {
             return;
         }
 
+        // thumbnail site: show the result in this tab (like Akiba-Online) instead of closing it and jumping
+        // back to the opener; further results open in background tabs
+        if (hostname === "maxjav.com") {
+            videoLinks.slice(1).forEach((href) => GM_openInTab(href, { active: false }));
+            window.location.href = videoLinks[0];
+            return;
+        }
+
         videoLinks.forEach((href, index) => {
             setTimeout(() => GM_openInTab(href, { active: false }), index * 100);
         });
@@ -1370,6 +1372,16 @@ function getDataFetchTimeout() {
     return GM_getValue("externalDataFetchTimeout", configurationOptions.externalDataFetchTimeout.default);
 }
 
+function getExternalSearchModeDuration() {
+    return GM_getValue("externalSearchModeTimeout", configurationOptions.externalSearchModeTimeout.default) + 2000;
+}
+
+// The session id is the start time: the mode also expires if the tab which should switch it off is already gone
+function isExternalSearchMode() {
+    const age = Date.now() - GM_getValue("externalSearchModeSession", 0);
+    return GM_getValue("externalSearchMode", false) && age < getExternalSearchModeDuration();
+}
+
 // =======================================================================================
 // General Improvements
 // =======================================================================================
@@ -1504,7 +1516,7 @@ async function addImprovements() {
 
                 window.addEventListener("keydown", function (event) {
                     if (event.key === "<" || event.key === "\\") {
-                        window.scrollTo({ top: 0, behavior: "instant" });
+                        // window.scrollTo({ top: 0, behavior: "instant" });
                         collectingLinksFromCommentsAndRgGroup();
                     }
                 });
@@ -1694,8 +1706,7 @@ async function addImprovements() {
             case /^https?:\/\/missav\.ai\/.*/i.test(url):
             case /^https?:\/\/maddawgjav\.net\/.*/i.test(url):
             case /^https?:\/\/javakiba\.org\/.*/i.test(url): {
-                let externalSearchMode = GM_getValue("externalSearchMode", false);
-                if (externalSearchMode) {
+                if (isExternalSearchMode()) {
                     externalSearch();
                 }
                 break;
@@ -1704,8 +1715,7 @@ async function addImprovements() {
             case /^https:\/\/drive\.google\.com\/uc.*/i.test(url):
             case /^https:\/\/drive\.google\.com\/file\/.*/i.test(url):
             case /^https:\/\/rapidgator\.net\/.*/i.test(url): {
-                let externalSearchMode = GM_getValue("externalSearchMode", false);
-                if (externalSearchMode) {
+                if (isExternalSearchMode()) {
                     const urls = ["https://drive.google.com", "https://rapidgator.net/file/*"];
                     const currentUrl = window.location.href;
                     const match = urls.some((url) => currentUrl.match(url));
@@ -1791,8 +1801,7 @@ async function addImprovements() {
                     setTimeout(() => window.close(), 500);
                 }
 
-                let externalSearchMode = GM_getValue("externalSearchMode", false);
-                if (externalSearchMode) {
+                if (isExternalSearchMode()) {
                     // if this url then no result, so close window
                     if (/^https?:\/\/www\.akiba-online\.com\/search\/search/i.test(url)) {
                         window.close();
@@ -1855,7 +1864,7 @@ async function addImprovements() {
         let titleElement = await getTitleElement();
 
         const clipboardSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 12 12" fill="currentColor"><path d="M2.75,4.5 C2.75,3.535 3.535,2.75 4.5,2.75 L8,2.75 L8,1 C8,0.448 7.553,0 7,0 L1,0 C0.447,0 0,0.448 0,1 L0,7 C0,7.552 0.447,8 1,8 L2.75,8 L2.75,4.5 Z"></path><path d="M11,4 L5,4 C4.447,4 4,4.448 4,5 L4,11 C4,11.552 4.447,12 5,12 L11,12 C11.553,12 12,11.552 12,11 L12,5 C12,4.448 11.553,4 11,4"></path></svg>`;
-        const checkSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>`;
+        const checkSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="3.41 5.59 17.59 13.41" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>`;
 
         GM_addStyle(`
             .copy-icon {
@@ -2174,7 +2183,7 @@ async function addImprovements() {
         const sessionId = Date.now();
         GM_setValue("externalSearchMode", true);
         GM_setValue("externalSearchModeSession", sessionId);
-        const duration = GM_getValue("externalSearchModeTimeout", configurationOptions.externalSearchModeTimeout.default) + 2000;
+        const duration = getExternalSearchModeDuration();
         setTimeout(() => {
             if (GM_getValue("externalSearchModeSession", 0) === sessionId) {
                 GM_setValue("externalSearchMode", false);
@@ -2329,7 +2338,14 @@ async function addImprovements() {
                 "Thumbnails-1-Group",
                 linksTd,
             );
+            linksTd.querySelector('a[href*="akiba-online.com"]').title = "Search only works if you are logged in to Akiba-Online";
             addSearchLinkAndOpenAllButton("Max JAV", `https://maxjav.com/?s=${avid}`, "Thumbnails-1-Group", linksTd);
+
+            // also for a single link: search and open the matching result, time-limited like "Search All"
+            linksTd.querySelectorAll('a[href*="akiba-online.com"], a[href*="maxjav.com"]').forEach((link) => {
+                link.addEventListener("click", setExternalSearchMode);
+                link.addEventListener("auxclick", (event) => event.button === 1 && setExternalSearchMode()); // middle click
+            });
         }
 
         // Thumbnails 2
@@ -2403,27 +2419,13 @@ async function addImprovements() {
             addSearchLinkAndOpenAllButton("Jable", `https://jable.tv/search/${avid}/`, "Stream-Group", linksTd);
             addSearchLinkAndOpenAllButton("JAV Guru", `https://jav.guru/?s=${avid}`, "Stream-Group", linksTd);
             addSearchLinkAndOpenAllButton("JAV Most", `https://www.javmost.ws/search/${avid}`, "Stream-Group", linksTd);
-            addSearchLinkAndOpenAllButton(
-                "JAVClick",
-                `https://javclick.com/en/search?by=Title&keyword=${avid}`,
-                "Stream-Group",
-                linksTd,
-            );
             addSearchLinkAndOpenAllButton("JAVMENU", `https://javmenu.com/en/search?wd=${avid}`, "Stream-Group", linksTd);
             addSearchLinkAndOpenAllButton("SEXTB", `https://sextb.net/search/${avid}`, "Stream-Group", linksTd);
             addSearchLinkAndOpenAllButton("Supjav", `https://supjav.com/?s=${avid}`, "Stream-Group", linksTd);
-            addSearchLinkAndOpenAllButton("TwoJAV", `https://www.twojav.com/en/search?q=${avid}`, "Stream-Group", linksTd);
             addSearchLinkAndOpenAllButton("Xasiat", `https://www.xasiat.com/search/${avid}`, "Stream-Group", linksTd);
 
             if (GM_getValue("prefetchOnLoadStream", configurationOptions.prefetchOnLoad.prefetchOnLoadStream.default))
                 prefetchGroupResults("Stream-Group");
-        }
-
-        // Alternative research platforms
-        if (GM_getValue("searchGroupResearchPlatforms", configurationOptions.searchGroups.searchGroupResearchPlatforms.default)) {
-            const { linksTd } = addGroupRow("Research:");
-            addSearchLinkAndOpenAllButton("JAVBOOKS", `https://jjavbooks.com/en/${avid}`, "", linksTd);
-            addSearchLinkAndOpenAllButton("JavPlace", `https://jav.place/en?q=${avid}`, "", linksTd);
         }
 
         // Alternative search engines
@@ -2655,12 +2657,20 @@ async function addImprovements() {
         const configured = GM_getValue("castSearchButtonEnabled", configurationOptions.castSearchButtonEnabled.default);
         if (!configured) return;
 
-        const castContainer = document.querySelector("#video_cast > table > tbody > tr > td.text");
-        const span = document.createElement("span");
-        span.className = "find-cast";
-        castContainer.appendChild(span);
+        const castTable = document.querySelector("#video_cast > table > tbody");
 
-        function addButton(text, link, title = "") {
+        // own table row with a label cell, styled by the site like "Cast:"
+        function addRow(label) {
+            const row = castTable.insertRow();
+            const header = row.insertCell();
+            header.className = "header";
+            header.textContent = label;
+            const content = row.insertCell();
+            content.className = "text";
+            return content;
+        }
+
+        function addButton(container, text, link, title = "") {
             const button = document.createElement("button");
             // const button = document.createElement("a");
             button.textContent = text;
@@ -2672,7 +2682,7 @@ async function addImprovements() {
                 window.open(link, "_blank");
             };
 
-            span.appendChild(button);
+            container.appendChild(button);
         }
 
         if (!avid) {
@@ -2680,11 +2690,19 @@ async function addImprovements() {
             return;
         }
 
-        addButton("Cast by Face", "https://xslist.org/en/searchByImage");
-        addButton("Cast by Face 2", "https://www.av-search.online/en");
-        addButton("Cast by Face 3", "https://ggjav.com/en/main/recognize_pornstar");
-        addButton("Cast by Face 4", "https://face.okonomi-search.com");
-        addButton("Cast by Scene", `https://avwikidb.com/en/work/${avid}`);
+        const byPhoto = addRow("Cast by Photo:");
+        // addButton(byPhoto, "XsList", "https://xslist.org/en/searchByImage");
+        addButton(byPhoto, "AV-Search", "https://www.av-search.online/en");
+        addButton(byPhoto, "GGJAV", "https://ggjav.com/en/main/recognize_pornstar");
+        addButton(byPhoto, "Okonomi", "https://face.okonomi-search.com");
+        addButton(byPhoto, "AVSagashi", "https://avsagashi.com/ai-check/");
+        // a link like in the search groups: it leads directly to the result for this AVID, nothing to upload
+        const sceneLink = document.createElement("a");
+        sceneLink.href = `https://avwikidb.com/en/work/${avid}`;
+        sceneLink.target = "_blank";
+        sceneLink.textContent = "AVWikiDB";
+        sceneLink.className = "customButton";
+        addRow("Cast by Scene:").appendChild(sceneLink);
     }
 
     function makeFavoriteCastVisible() {
@@ -2806,13 +2824,28 @@ async function addImprovements() {
         btn.textContent = "Show Kanji";
         btn.className = "smallbutton smallbutton-mod";
         btn.style.cssText = "display:block;margin-top:6px;justify-self:right;";
+
+        // set before reloading because of Cloudflare; per tab and consumed once, so there is no reload loop
+        const retryKey = "kanjiRetryAfterReload";
+        let isRetry = sessionStorage.getItem(retryKey) === location.href;
+        sessionStorage.removeItem(retryKey);
+
         btn.addEventListener("click", async () => {
             btn.disabled = true;
             try {
                 const jpUrl = location.href.replace("/en/", "/ja/");
                 const response = await fetch(jpUrl, { credentials: "same-origin" });
-                if (!response.ok) throw new Error(`Request failed: ${response.status}`);
                 const html = await response.text();
+                if ([403, 503].includes(response.status) || isCloudflare(html)) {
+                    if (!isRetry) {
+                        sessionStorage.setItem(retryKey, location.href);
+                        location.reload();
+                        return;
+                    }
+                    isRetry = false; // a further click may reload again
+                    throw new Error("Blocked by Cloudflare");
+                }
+                if (!response.ok) throw new Error(`Request failed: ${response.status}`);
                 const jpDoc = new DOMParser().parseFromString(html, "text/html");
 
                 // Map cast span id -> { name, alias }
@@ -2854,6 +2887,7 @@ async function addImprovements() {
             }
         });
         header.appendChild(btn);
+        if (isRetry) btn.click();
     }
 
     function displaySearchWaitTimer() {

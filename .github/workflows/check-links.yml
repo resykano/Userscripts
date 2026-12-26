@@ -20,6 +20,7 @@ jobs:
         run: |
           id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=link-state&per_page=20" \
             --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main")][0].workflow_run.id // empty')
+          echo "failure history from run: ${id:-none}"
           if [ -n "$id" ]; then gh run download "$id" -R "$GITHUB_REPOSITORY" -n link-state -D tools; fi
       - name: Check external links of JLibrary.js
         run: python3 tools/check_links.py JLibrary.js
